@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Datalab provider system tests</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.55 system-ui, sans-serif; }
+    body { max-width: 65rem; margin: 3rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .25rem; }
+    h2 { margin-top: 2rem; }
+    table { border-collapse: collapse; text-align: left; width: 100%; }
+    th, td { padding: .55rem .8rem .55rem 0; border-bottom: 1px solid GrayText; vertical-align: top; }
+    caption { text-align: left; }
+    .table { overflow-x: auto; }
+    #current { padding: .75rem 1rem; border: 1px solid GrayText; border-radius: .35rem; }
+    #current[data-state="pass"] { border-inline-start: .35rem solid #238636; }
+    #current[data-state="fail"] { border-inline-start: .35rem solid #d63838; }
+    #current[data-state="stale"], #current[data-state="blocked"] { border-inline-start: .35rem solid #b78112; }
+  </style>
+  <script defer src="status.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Datalab provider system tests</h1>
+    <p>Daily production smoke tests on one Airflow 3 release. All times are UTC.</p>
+    <p id="current" role="status">Loading latest attempt…</p>
+    <p id="last-pass"></p>
+    <section id="latest" hidden>
+      <h2>Latest attempt</h2>
+      <p id="versions"></p>
+      <div class="table">
+        <table>
+          <thead><tr><th scope="col">Check</th><th scope="col">Outcome</th><th scope="col">Duration</th></tr></thead>
+          <tbody id="checks"></tbody>
+        </table>
+      </div>
+    </section>
+    <section>
+      <h2>Last seven days</h2>
+      <div class="table">
+        <table>
+          <thead><tr><th scope="col">Attempt</th><th scope="col">Outcome</th><th scope="col">Versions</th><th scope="col">Duration</th></tr></thead>
+          <tbody id="recent"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

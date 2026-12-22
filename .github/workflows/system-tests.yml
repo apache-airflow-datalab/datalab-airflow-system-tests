@@ -1,0 +1,127 @@
+name: Datalab provider system tests
+on:
+  schedule:
+    - cron: '23 8 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: datalab-system-tests
+  cancel-in-progress: false
+
+env:
+  AIRFLOW_VERSION: '3.4.1'
+  DATALAB_SDK_VERSION: '0.19.1'
+  RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main' && vars.PRODUCTION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.smoke.outputs.result }}
+      credit: ${{ steps.smoke.outputs.credit }}
+      run_id: ${{ steps.attempt.outputs.id }}
+      run_url: ${{ steps.attempt.outputs.url }}
+      timestamp: ${{ steps.smoke.outputs.timestamp || steps.attempt.outputs.timestamp }}
+    steps:
+      - name: Record smoke attempt
+        id: attempt
+        run: |
+          printf 'id=%s\nurl=%s\ntimestamp=%s\n' "$RUN_ID" "$RUN_URL" "$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install the runner
+        run: uv sync --locked --no-dev
+      - name: Install Airflow and the Datalab provider
+        env:
+          PROVIDER_VERSION: ${{ vars.DATALAB_PROVIDER_VERSION }}
+        run: |
+          if [[ ! "$PROVIDER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Set DATALAB_PROVIDER_VERSION to an exact provider release."
+            exit 1
+          fi
+          uv venv .local/airflow
+          uv pip install --python .local/airflow/bin/python "apache-airflow==$AIRFLOW_VERSION" \
+            "datalab-python-sdk==$DATALAB_SDK_VERSION" "apache-airflow-providers-datalab==$PROVIDER_VERSION"
+      - name: Run the Dag and check credits
+        id: smoke
+        env:
+          DATALAB_API_KEY: ${{ secrets.DATALAB_API_KEY }}
+          DATALAB_HOST: https://www.datalab.to
+          DATALAB_PIPELINE_ID: ${{ secrets.DATALAB_PIPELINE_ID }}
+          CREDIT_THRESHOLDS: ${{ secrets.CREDIT_THRESHOLDS }}
+        run: uv run --no-sync -m datalab_airflow_system_tests run
+
+  publish:
+    needs: run
+    if: >-
+      always() && needs.run.result != 'skipped' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PRODUCTION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Update bounded history
+        env:
+          SMOKE_RESULT: ${{ needs.run.outputs.result }}
+          RUN_ID: ${{ needs.run.outputs.run_id || env.RUN_ID }}
+          RUN_URL: ${{ needs.run.outputs.run_url || env.RUN_URL }}
+          RUN_TIMESTAMP: ${{ needs.run.outputs.timestamp }}
+        run: bash scripts/update-history.sh
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+          name: github-pages-${{ github.run_attempt }}
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: pages
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+  alerts:
+    needs: [run, publish]
+    if: >-
+      always() && needs.run.result != 'skipped' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PRODUCTION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Reconcile alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALERT_ASSIGNEE: ${{ vars.ALERT_ASSIGNEE }}
+          SMOKE_RESULT: ${{ needs.run.outputs.result }}
+          CREDIT: ${{ needs.run.outputs.credit }}
+          REPORT_FAILED: ${{ needs.publish.result != 'success' }}
+          RUN_ID: ${{ needs.run.outputs.run_id || env.RUN_ID }}
+          RUN_URL: ${{ needs.run.outputs.run_url || env.RUN_URL }}
+          RUN_TIMESTAMP: ${{ needs.run.outputs.timestamp }}
+        run: |
+          if ! bash scripts/fetch-history.sh site/history.json > /dev/null; then
+            export HISTORY_UNAVAILABLE=true
+          fi
+          uv run --locked --no-dev -m datalab_airflow_system_tests alerts site/history.json

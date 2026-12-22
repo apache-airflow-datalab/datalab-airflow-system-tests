@@ -1,0 +1,72 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/datalab-to/.github/main/profile/assets/logo-white.svg">
+    <img alt="Datalab" src="https://raw.githubusercontent.com/datalab-to/.github/main/profile/assets/logo-black.svg" width="240">
+  </picture>
+</p>
+
+<h1 align="center">Airflow provider system tests</h1>
+
+<p align="center">
+  <strong>Daily production smoke tests for the Apache Airflow Datalab provider.</strong>
+</p>
+
+<p align="center">
+  <a href="https://www.datalab.to/">Datalab</a> ·
+  <a href="https://docs.datalab.to/">Docs</a> ·
+  <a href="https://github.com/apache-airflow-datalab/datalab-airflow-system-tests/actions/workflows/system-tests.yml">Workflow runs</a>
+</p>
+
+The Dag uses a synthetic one-page PDF to test conversion, extraction, segmentation, and saved pipeline execution on one Airflow and Python version. It verifies the local conversion result, checks the extracted title and named segment, and confirms the segment task defers and resumes.
+
+## GitHub setup
+
+1. Enable Actions and Issues. Set Pages' source to **GitHub Actions** and restrict the `production` and `github-pages` environments to `main`, the default branch. Allow Actions to write to `dashboard-history`, which the first report creates.
+2. Fund a dedicated Datalab Team in the default data region and create an API key. In that Team, publish a single-step Convert pipeline with Markdown output and Fast mode.
+3. Add the secrets and variables below in **Settings → Secrets and variables → Actions**. Give the alert assignee access to the repository.
+
+| Where | Kind | Name | Value |
+| --- | --- | --- | --- |
+| `production` environment | Secret | `DATALAB_API_KEY` | API key for the dedicated Team |
+| `production` environment | Secret | `DATALAB_PIPELINE_ID` | Published `pl_…` pipeline ID |
+| `production` environment | Secret | `CREDIT_THRESHOLDS` | Single-line JSON with positive integer amounts in cents, e.g. `{"minimum": 5, "low": 10}`. Set the warning threshold at or above the minimum. |
+| Repository | Variable | `DATALAB_PROVIDER_VERSION` | Exact PyPI version of `apache-airflow-providers-datalab` |
+| Repository | Variable | `ALERT_ASSIGNEE` | GitHub username without `@` |
+| Repository | Variable | `PRODUCTION_ENABLED` | Set to `true` to enable runs |
+
+Run **Datalab provider system tests** manually from Actions to verify the first report. The schedule runs daily at 08:23 UTC.
+
+The workflow checks `GET /api/v1/account/credits` before submitting work. It blocks below `minimum` and fails the check if the balance is unavailable or invalid. Set the minimum above the measured cost of one run and the warning threshold high enough to allow time to replenish.
+
+## Dashboard and alerts
+
+GitHub Pages shows the latest attempt, last pass, package versions, and seven days of results. The latest result goes stale after 36 hours. The `dashboard-history` branch stores sanitized results.
+
+Failures and low credit have separate issues assigned to `ALERT_ASSIGNEE`. After topping up the Team's balance, rerun the workflow to verify recovery. A blocked run keeps any existing failure issue open until the Dag passes.
+
+## Local testing
+
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync --locked
+make check
+actionlint
+```
+
+For the full suite, set `DATALAB_PROVIDER_VERSION` to the workflow's version and install the provider in a separate Airflow environment.
+
+```bash
+uv venv --python 3.12 .local/airflow
+uv pip install --python .local/airflow/bin/python apache-airflow==3.4.1 \
+  datalab-python-sdk==0.19.1 "apache-airflow-providers-datalab==$DATALAB_PROVIDER_VERSION"
+SMOKE_AIRFLOW=.local/airflow/bin/airflow make check
+```
+
+You can install a local provider wheel and its dependencies in the same environment. The suite runs Airflow against a loopback test server and uses no Datalab credit.
+
+For a live local run, copy `.env.example` to `.env` and fill in the key, pipeline ID, and credit thresholds. Set `DATALAB_HOST` to override the hosted API with another HTTPS origin or a loopback test server. Use `--logs .local/<new-directory>` to retain private Airflow logs.
+
+```bash
+uv run --env-file .env -m datalab_airflow_system_tests run
+```
