@@ -43,13 +43,15 @@ def emit(name: str, value: str) -> None:
             target.write(f"{name}={value}\n")
 
 
-def summarize_compatibility(target: str, result: dict[str, Any]) -> None:
+def compatibility_source(target: str) -> str:
     if re.fullmatch(r"[0-9a-f]{40}", target):
-        source = f"Airflow and provider from [apache/airflow@{target}](https://github.com/apache/airflow/commit/{target})"
+        return f"Airflow and provider from [apache/airflow@{target}](https://github.com/apache/airflow/commit/{target})"
     elif re.fullmatch(r"3\.[0-9]+\.[0-9]+rc[0-9]+", target):
-        source = f"Airflow {target} with the released provider"
-    else:
-        raise ValueError("Invalid compatibility target")
+        return f"Airflow {target} with the released provider"
+    raise argparse.ArgumentTypeError("expected an Airflow 3 RC version or a full lowercase commit SHA")
+
+
+def summarize_compatibility(source: str, result: dict[str, Any]) -> None:
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"## Compatibility · {result['status']}\n\n{source}\n", file=summary)
         if result["diagnostic"]:
@@ -74,9 +76,9 @@ def run_smoke(args: argparse.Namespace) -> int:
         result = {**smoke(airflow, args.logs), "versions": versions}
     credit = result.pop("credit", "unknown")
     result["seconds"] = round(time.monotonic() - start, 1)
-    if args.compatibility is not None:
+    if args.source is not None:
         result = safe_result(result)
-        summarize_compatibility(args.compatibility, result)
+        summarize_compatibility(args.source, result)
         return int(result["status"] != "pass")
     emit("credit", credit)
     report = json.dumps(result, separators=(",", ":"))
@@ -91,7 +93,7 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("--airflow", type=Path, default=Path(".local/airflow/bin/airflow"))
-    run.add_argument("--compatibility")
+    run.add_argument("--compatibility", type=compatibility_source, dest="source", metavar="TARGET")
     run.add_argument("--logs", type=Path)
     commands.add_parser("credits")
     publish = commands.add_parser("history")
@@ -100,6 +102,8 @@ def main() -> int:
     alerts.add_argument("path", type=Path)
     args = parser.parse_args()
     if args.command == "run":
+        if args.source is not None and not os.environ.get("GITHUB_STEP_SUMMARY"):
+            parser.error("--compatibility requires GITHUB_STEP_SUMMARY")
         return run_smoke(args)
 
     if args.command == "credits":

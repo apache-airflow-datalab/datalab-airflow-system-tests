@@ -68,3 +68,17 @@ def test_compatibility_summary_only(tmp_path, monkeypatch, capsys, target, statu
     assert "defer_resume | pass" in report
     assert ("insufficient-credit" in report) == (status == "blocked")
     assert "PRIVATE" not in report and "98765" not in report
+
+
+@pytest.mark.parametrize("target", ["main", "3.4.1", "3.4.1rc2\nfoo", "a" * 39, "3.4.١rc2", "3.4.1rc2"])
+def test_cli_rejects_invalid_setup_before_running(tmp_path, monkeypatch, target):
+    if target == "3.4.1rc2":
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setattr(sys, "argv", ["runner", "run", "--compatibility", target])
+    monkeypatch.setattr(cli, "installed_versions", lambda path: pytest.fail("unexpected Airflow call"))
+    monkeypatch.setattr(cli, "smoke", lambda *args: pytest.fail("unexpected billable run"))
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
