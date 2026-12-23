@@ -34,6 +34,8 @@ The Dag uses a synthetic one-page PDF to test conversion, extraction, segmentati
 | Repository | Variable | `ALERT_ASSIGNEE` | GitHub username without `@` |
 | Repository | Variable | `PRODUCTION_ENABLED` | Set to `true` to enable runs |
 
+Before enabling runs, use the local `credits` command below with the production key. Confirm it reports both Team and key status. A `credit-check` failure means the response is unavailable or invalid, including when either key field is missing.
+
 Run **Datalab provider system tests** manually from Actions to verify the first report. The schedule runs daily at 08:23 UTC.
 
 The workflow checks `GET /api/v1/account/credits` before submitting work. The smaller of the Team balance and the key’s remaining spending capacity determines whether a run can start. Unlimited keys use the Team balance alone. Below `minimum`, the run is blocked. Below `low`, the daily workflow alerts the owner. Missing or invalid credit data fails the check. Record the measured run cost and spend ceiling privately. Set the minimum above that cost and allow time to replenish.
