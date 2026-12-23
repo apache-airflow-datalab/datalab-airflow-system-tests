@@ -1,0 +1,8 @@
+# actionlint 1.7.12 does not yet recognize GitHub's concurrency queue setting.
+paths:
+  .github/workflows/compatibility.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/system-tests.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

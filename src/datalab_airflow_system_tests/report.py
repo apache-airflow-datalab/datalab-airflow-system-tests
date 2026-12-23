@@ -42,6 +42,15 @@ def safe_run(result: dict[str, Any], run_id: str, url: str, now: datetime) -> di
         raise ValueError("Invalid GitHub run reference")
     if now.utcoffset() is None:
         raise ValueError("GitHub run timestamp must include a timezone")
+    return {
+        "id": run_id,
+        "url": url,
+        "timestamp": now.astimezone(UTC).isoformat(timespec="seconds"),
+        **safe_result(result),
+    }
+
+
+def safe_result(result: dict[str, Any]) -> dict[str, Any]:
     checks = {}
     for name in (*TASKS, "defer_resume"):
         check = fields(fields(result.get("checks")).get(name))
@@ -56,9 +65,6 @@ def safe_run(result: dict[str, Any], run_id: str, url: str, now: datetime) -> di
     status = result.get("status")
     diagnostic = result.get("diagnostic")
     return {
-        "id": run_id,
-        "url": url,
-        "timestamp": now.astimezone(UTC).isoformat(timespec="seconds"),
         "status": status if status in ("pass", "fail", "blocked") else "fail",
         "diagnostic": diagnostic if isinstance(diagnostic, str) and diagnostic in DIAGNOSTICS else None,
         "seconds": duration(result.get("seconds")),
@@ -251,7 +257,7 @@ def sync_alerts(
             "Datalab smoke-test credits need replenishment",
             "Datalab system-test credits are low",
             {"low": True, "healthy": False}.get(credit),
-            "Top up the dedicated smoke-test Team and rerun the production workflow.",
+            "Check the Team balance and API key spending limit privately, then rerun the production workflow.",
         ),
     ):
         if active is None or (not active and not history_available):

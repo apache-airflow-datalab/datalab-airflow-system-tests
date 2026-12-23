@@ -125,6 +125,57 @@ def test_defaults_to_hosted_api(monkeypatch):
     monkeypatch.setenv("DATALAB_PIPELINE_ID", "pl_smoke")
     monkeypatch.setenv("CREDIT_THRESHOLDS", '{"minimum": 5, "low": 10}')
     seen = []
-    monkeypatch.setattr(runner, "get_credits", lambda host, key: seen.append(host) or 0)
+    monkeypatch.setattr(runner, "get_credits", lambda host, key: seen.append(host) or (0, None))
     assert smoke(Path("/missing-airflow"), None)["status"] == "blocked"
     assert seen == ["https://www.datalab.to"]
+
+
+@pytest.mark.parametrize(
+    "limit,remaining",
+    [(None, 1), (10, None), (0, 0), (5, 6), (10, -1), (True, 1), (10, False), ("10", 1)],
+)
+def test_invalid_limits_fail_closed(datalab, limit, remaining):
+    datalab.limits = {"api_key_spend_limit_cents": limit, "api_key_spend_remaining_cents": remaining}
+    assert smoke(Path(), None) == {"status": "fail", "diagnostic": "credit-check", "credit": "unknown"}
+    assert not datalab.submissions
+
+
+def test_missing_limits_are_not_unlimited(datalab):
+    datalab.limits = {}
+    assert smoke(Path(), None)["diagnostic"] == "credit-check"
+    assert not datalab.submissions
+
+
+@pytest.mark.parametrize(
+    "team,key,expected",
+    [(100, 0, "blocked"), (4, 100, "blocked"), (100, 5, "low"), (9, 100, "low"), (100, 10, "healthy")],
+)
+def test_smaller_budget_governs_run(datalab, monkeypatch, team, key, expected):
+    from datalab_airflow_system_tests import smoke as runner
+
+    datalab.balance = team
+    datalab.limits = {"api_key_spend_limit_cents": 100, "api_key_spend_remaining_cents": key}
+    calls = []
+    monkeypatch.setattr(runner, "run_dag", lambda *args: calls.append(True) or {"status": "pass"})
+    result = smoke(Path(), None)
+    if expected == "blocked":
+        assert not calls
+        assert result == {"status": "blocked", "diagnostic": "insufficient-credit", "credit": "low"}
+    else:
+        assert calls == [True]
+        assert result == {"status": "pass", "credit": expected}
+
+
+def test_private_diagnosis_without_airflow(datalab, monkeypatch, capsys):
+    from datalab_airflow_system_tests.__main__ import main
+
+    datalab.limits = {"api_key_spend_limit_cents": 123, "api_key_spend_remaining_cents": 1}
+    monkeypatch.delenv("DATALAB_PIPELINE_ID")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(sys, "argv", ["runner", "credits"])
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out) == {"team": "healthy", "key": "blocked"}
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with pytest.raises(SystemExit):
+        main()
+    assert not datalab.submissions

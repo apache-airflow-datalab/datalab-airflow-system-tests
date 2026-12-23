@@ -22,7 +22,7 @@ The Dag uses a synthetic one-page PDF to test conversion, extraction, segmentati
 ## GitHub setup
 
 1. Enable Actions and Issues. Set Pages' source to **GitHub Actions** and restrict the `production` and `github-pages` environments to `main`, the default branch. Allow Actions to write to `dashboard-history`, which the first report creates.
-2. Fund a dedicated Datalab Team in the default data region and create an API key. In that Team, publish a single-step Convert pipeline with Markdown output and Fast mode.
+2. Fund a dedicated Datalab Team in the default data region and create an API key with a rolling 30-day spend limit. Budget for daily runs and any manual reruns. In that Team, publish a single-step Convert pipeline with Markdown output and Fast mode.
 3. Add the secrets and variables below in **Settings → Secrets and variables → Actions**. Give the alert assignee access to the repository.
 
 | Where | Kind | Name | Value |
@@ -34,15 +34,28 @@ The Dag uses a synthetic one-page PDF to test conversion, extraction, segmentati
 | Repository | Variable | `ALERT_ASSIGNEE` | GitHub username without `@` |
 | Repository | Variable | `PRODUCTION_ENABLED` | Set to `true` to enable runs |
 
+Before enabling runs, use the local `credits` command below with the production key. Confirm it reports both Team and key status. A `credit-check` failure means the response is unavailable or invalid, including when either key field is missing.
+
 Run **Datalab provider system tests** manually from Actions to verify the first report. The schedule runs daily at 08:23 UTC.
 
-The workflow checks `GET /api/v1/account/credits` before submitting work. It blocks below `minimum` and fails the check if the balance is unavailable or invalid. Set the minimum above the measured cost of one run and the warning threshold high enough to allow time to replenish.
+The workflow checks `GET /api/v1/account/credits` before submitting work. The smaller of the Team balance and the key’s remaining spending capacity determines whether a run can start. Unlimited keys use the Team balance alone. Below `minimum`, the run is blocked. Below `low`, the daily workflow alerts the owner. Missing or invalid credit data fails the check. Record the measured run cost and spend ceiling privately. Set the minimum above that cost and allow time to replenish.
 
 ## Dashboard and alerts
 
 GitHub Pages shows the latest attempt, last pass, package versions, and seven days of results. The latest result goes stale after 36 hours. The `dashboard-history` branch stores sanitized results.
 
-Failures and low credit have separate issues assigned to `ALERT_ASSIGNEE`. After topping up the Team's balance, rerun the workflow to verify recovery. A blocked run keeps any existing failure issue open until the Dag passes.
+Failures and low credit have separate issues assigned to `ALERT_ASSIGNEE`. To identify the limiting budget privately, use the same key and thresholds in your local `.env` and run `uv run --env-file .env -m datalab_airflow_system_tests credits`. This checks both limits without submitting work. Top up the Team or review the key’s rolling limit, then rerun the daily workflow to verify recovery. A blocked run keeps any existing failure issue open until the Dag passes.
+
+## Manual compatibility checks
+
+In Actions, run **Datalab provider compatibility** from this repository’s `main` branch. It shares the production gate, credentials, credit check and concurrency group with daily runs. Each run submits billable work. Review the target before dispatching, since its code runs with the production key.
+
+| Target | What runs |
+| --- | --- |
+| Exact Airflow 3 release candidate, e.g. `3.4.1rc2` | PyPI Airflow and Core RC with the configured released provider and pinned Datalab SDK |
+| Full lowercase SHA from the first-parent history of [apache/airflow main](https://github.com/apache/airflow/commits/main/) | Airflow and the Datalab provider from that commit with its locked SDK. Choose a commit that includes the provider. |
+
+Open the Actions run summary for the target, resolved versions and check results, including `defer_resume`. Installation errors appear in the install step. A blocked or failed check makes the manual run unsuccessful. Compatibility runs never update Pages, dashboard history or operational issues.
 
 ## Local testing
 

@@ -8,6 +8,7 @@ permissions: {}
 concurrency:
   group: datalab-system-tests
   cancel-in-progress: false
+  queue: max
 
 env:
   AIRFLOW_VERSION: '3.4.1'

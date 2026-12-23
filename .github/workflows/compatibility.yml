@@ -1,0 +1,45 @@
+name: Datalab provider compatibility
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Airflow 3 RC version (e.g. 3.4.1rc2) or reviewed apache/airflow main SHA (40 lowercase hex digits)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: datalab-system-tests
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  compatibility:
+    if: github.ref == 'refs/heads/main' && vars.PRODUCTION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install the runner
+        run: uv sync --locked --no-dev
+      - name: Install compatibility target
+        env:
+          TARGET: ${{ inputs.target }}
+          PROVIDER_VERSION: ${{ vars.DATALAB_PROVIDER_VERSION }}
+          DATALAB_SDK_VERSION: '0.19.1'
+        run: bash scripts/install-compatibility.sh "$TARGET"
+      - name: Check credits and run the Dag
+        env:
+          TARGET: ${{ inputs.target }}
+          DATALAB_API_KEY: ${{ secrets.DATALAB_API_KEY }}
+          DATALAB_HOST: https://www.datalab.to
+          DATALAB_PIPELINE_ID: ${{ secrets.DATALAB_PIPELINE_ID }}
+          CREDIT_THRESHOLDS: ${{ secrets.CREDIT_THRESHOLDS }}
+        run: uv run --no-sync -m datalab_airflow_system_tests run --compatibility "$TARGET"
