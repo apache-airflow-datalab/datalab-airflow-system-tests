@@ -22,6 +22,10 @@ class DatalabServer(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.balance: object = 100
+        self.limits: dict[str, Any] = {
+            "api_key_spend_limit_cents": None,
+            "api_key_spend_remaining_cents": None,
+        }
         self.submissions: list[str] = []
         self.failed: str | None = None
 
@@ -67,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-API-Key") != "local-test-key":
             self.respond(401, {})
         elif self.path == "/api/v1/account/credits":
-            self.respond(200, {"credits_remaining_cents": self.server.balance})
+            self.respond(200, {"credits_remaining_cents": self.server.balance, **self.server.limits})
         elif self.path == "/api/v1/pipelines/executions/run-smoke":
             self.respond(200, PIPELINE)
         else:

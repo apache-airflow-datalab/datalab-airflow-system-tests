@@ -3,14 +3,23 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .report import HISTORY_WINDOW, PACKAGES, safe_run, should_reconcile, sync_alerts, update_history
-from .smoke import smoke
+from .report import (
+    HISTORY_WINDOW,
+    PACKAGES,
+    safe_result,
+    safe_run,
+    should_reconcile,
+    sync_alerts,
+    update_history,
+)
+from .smoke import api_credentials, check_credits, smoke
 
 
 def installed_versions(airflow: Path) -> dict[str, str]:
@@ -34,6 +43,26 @@ def emit(name: str, value: str) -> None:
             target.write(f"{name}={value}\n")
 
 
+def summarize_compatibility(target: str, result: dict[str, Any]) -> None:
+    if re.fullmatch(r"[0-9a-f]{40}", target):
+        source = f"Airflow and provider from [apache/airflow@{target}](https://github.com/apache/airflow/commit/{target})"
+    elif re.fullmatch(r"3\.[0-9]+\.[0-9]+rc[0-9]+", target):
+        source = f"Airflow {target} with the released provider"
+    else:
+        raise ValueError("Invalid compatibility target")
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        print(f"## Compatibility · {result['status']}\n\n{source}\n", file=summary)
+        if result["diagnostic"]:
+            print(f"Diagnostic: {result['diagnostic']}\n", file=summary)
+        for package, version in result["versions"].items():
+            print(f"- {package} {version}", file=summary)
+        if result["checks"]:
+            print("\n| Check | Result | Seconds |\n| --- | --- | --- |", file=summary)
+            for name, check in result["checks"].items():
+                seconds = check["seconds"] if check["seconds"] is not None else "—"
+                print(f"| {name} | {check['status']} | {seconds} |", file=summary)
+
+
 def run_smoke(args: argparse.Namespace) -> int:
     start = time.monotonic()
     airflow = args.airflow.resolve()
@@ -43,8 +72,13 @@ def run_smoke(args: argparse.Namespace) -> int:
         result: dict[str, Any] = {"status": "fail", "diagnostic": "workflow-failure"}
     else:
         result = {**smoke(airflow, args.logs), "versions": versions}
-    emit("credit", result.pop("credit", "unknown"))
+    credit = result.pop("credit", "unknown")
     result["seconds"] = round(time.monotonic() - start, 1)
+    if args.compatibility is not None:
+        result = safe_result(result)
+        summarize_compatibility(args.compatibility, result)
+        return int(result["status"] != "pass")
+    emit("credit", credit)
     report = json.dumps(result, separators=(",", ":"))
     print(report)
     emit("timestamp", datetime.now(UTC).isoformat(timespec="seconds"))
@@ -57,7 +91,9 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("--airflow", type=Path, default=Path(".local/airflow/bin/airflow"))
+    run.add_argument("--compatibility")
     run.add_argument("--logs", type=Path)
+    commands.add_parser("credits")
     publish = commands.add_parser("history")
     publish.add_argument("path", type=Path)
     alerts = commands.add_parser("alerts")
@@ -65,6 +101,13 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "run":
         return run_smoke(args)
+
+    if args.command == "credits":
+        if os.environ.get("GITHUB_ACTIONS"):
+            parser.error("Check individual limits locally")
+        limits = check_credits(*api_credentials(), private=True)
+        print(json.dumps(limits))
+        return int(limits.get("status") == "fail")
 
     result = json.loads(
         os.environ.get("SMOKE_RESULT") or '{"status":"fail","diagnostic":"workflow-failure"}'

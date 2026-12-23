@@ -26,7 +26,7 @@ class NoRedirect(HTTPRedirectHandler):
         raise ValueError("Credit endpoint redirected")
 
 
-def get_credits(host: str, api_key: str) -> int:
+def get_credits(host: str, api_key: str) -> tuple[int, int | None]:
     request = Request(f"{host}/api/v1/account/credits", headers={"X-API-Key": api_key})
     with build_opener(NoRedirect()).open(request, timeout=15) as response:
         data = json.load(response)
@@ -35,7 +35,13 @@ def get_credits(host: str, api_key: str) -> int:
     cents = data.get("credits_remaining_cents")
     if type(cents) is not int or cents < 0:
         raise ValueError("Invalid credit balance")
-    return cents
+    limit = data.get("api_key_spend_limit_cents", False)
+    remaining = data.get("api_key_spend_remaining_cents", False)
+    if limit is None and remaining is None:
+        return cents, None
+    if type(limit) is not int or type(remaining) is not int or not 0 <= remaining <= limit or limit == 0:
+        raise ValueError("Invalid key spending capacity")
+    return cents, remaining
 
 
 def write_document(path: Path) -> None:
@@ -224,11 +230,14 @@ def valid_host(host: str) -> bool:
     )
 
 
-def smoke(airflow: Path, logs: Path | None) -> dict[str, Any]:
+def api_credentials() -> tuple[str, str]:
     host = (os.environ.get("DATALAB_HOST", "").strip() or PRODUCTION_URL).rstrip("/")
     key = os.environ.get("DATALAB_API_KEY", "").strip()
-    pipeline = os.environ.get("DATALAB_PIPELINE_ID", "").strip()
-    if not key or not pipeline or not valid_host(host):
+    return host, key
+
+
+def check_credits(host: str, key: str, *, private: bool = False) -> dict[str, str]:
+    if not key or not valid_host(host):
         return {"status": "fail", "diagnostic": "configuration", "credit": "unknown"}
     try:
         thresholds = json.loads(os.environ["CREDIT_THRESHOLDS"])
@@ -242,16 +251,30 @@ def smoke(airflow: Path, logs: Path | None) -> dict[str, Any]:
             "credit": "unknown",
         }
     try:
-        credits = get_credits(host, key)
+        team, remaining = get_credits(host, key)
     except (OSError, HTTPException, ValueError):
         return {"status": "fail", "diagnostic": "credit-check", "credit": "unknown"}
-    if credits < minimum:
-        return {
-            "status": "blocked",
-            "diagnostic": "insufficient-credit",
-            "credit": "low",
-        }
-    credit = "low" if credits < warning else "healthy"
+
+    def level(amount: int) -> str:
+        return "blocked" if amount < minimum else "low" if amount < warning else "healthy"
+
+    levels = {"team": level(team), "key": "unlimited" if remaining is None else level(remaining)}
+    if private:
+        return levels
+    if "blocked" in levels.values():
+        return {"status": "blocked", "diagnostic": "insufficient-credit", "credit": "low"}
+    return {"credit": "low" if "low" in levels.values() else "healthy"}
+
+
+def smoke(airflow: Path, logs: Path | None) -> dict[str, Any]:
+    pipeline = os.environ.get("DATALAB_PIPELINE_ID", "").strip()
+    if not pipeline:
+        return {"status": "fail", "diagnostic": "configuration", "credit": "unknown"}
+    host, key = api_credentials()
+    preflight = check_credits(host, key)
+    if "status" in preflight:
+        return preflight
+    credit = preflight["credit"]
     try:
         if logs is None:
             with tempfile.TemporaryDirectory(prefix="datalab-smoke-", ignore_cleanup_errors=True) as tmp:
